@@ -1,0 +1,70 @@
+version: "3.9"
+services:
+  api:
+    build: .
+    container_name: comment-summarizer-api
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://user:password@db:5432/comment_db
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./:/app
+    depends_on:
+      - db
+    command: sh -c "until pg_isready -h db -U user -d comment_db; do sleep 1; done; alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
+  worker:
+    build: .
+    container_name: comment-summarizer-worker
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://user:password@db:5432/comment_db
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      - db
+      - redis
+    command: celery -A app.jobs.celery_app.celery_app worker --loglevel=INFO --concurrency=2
+
+  beat:
+    build: .
+    container_name: comment-summarizer-beat
+    env_file:
+      - .env
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://user:password@db:5432/comment_db
+      - CELERY_BROKER_URL=redis://redis:6379/0
+      - CELERY_RESULT_BACKEND=redis://redis:6379/0
+    depends_on:
+      - db
+      - redis
+    command: celery -A app.jobs.celery_app.celery_app beat --loglevel=INFO
+
+  redis:
+    image: redis:7
+    container_name: comment-summarizer-redis
+    ports:
+      - "6379:6379"
+  db:
+    image: postgres:15
+    container_name: comment-summarizer-db
+    environment:
+      POSTGRES_USER: user
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: comment_db
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U user -d comment_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  pgdata:
+
+
